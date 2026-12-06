@@ -131,6 +131,23 @@ details.method li{margin-bottom:6px}
   .chart{height:160px}
 }
 
+
+.tap{cursor:pointer}
+.more{margin-top:9px;font-size:12.5px;color:#8b9bff}
+.pv-head{margin:6px 0 14px}
+.back{display:inline-block;font-size:13px;color:#9fb0ff;text-decoration:none;margin-bottom:10px}
+.pv-title{font-size:24px;margin:2px 0 4px}
+.pv-sub{color:var(--ink-2);font-size:13px;margin:0 0 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.psec{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.psec h2{font-size:14.5px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+.dot.d{background:#34d399}.dot.a{background:#8b7bff}.dot.w{background:#fbbf24}.dot.x{background:#64748b}
+.plist{list-style:none;margin:0;padding:0}
+.plist li{padding:9px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13.5px;line-height:1.5}
+.plist li:first-child{border-top:0;padding-top:0}
+.empty{color:var(--ink-2);font-size:13px;margin:0}
+.pv-ts{margin-top:14px}
+.hbtns{display:flex;gap:8px}
 </style>
 </head>
 <body>
@@ -155,9 +172,9 @@ details.method li{margin-bottom:6px}
 <main id="dash" hidden>
   <header class="top">
     <div class="brand"><span class="mark" aria-hidden="true">A</span><span class="word">ABDO</span></div>
-    <button id="lock" class="ghost" type="button">اقفل</button>
+    <span class="hbtns"><button id="refresh" class="ghost" type="button">تحديث</button><button id="lock" class="ghost" type="button">اقفل</button></span>
   </header>
-  <h1 class="title">كل شغلنا في لوحة واحدة</h1>
+  <h1 class="title" id="title">كل شغلنا في لوحة واحدة</h1>
   <p class="sub" id="sub"></p>
   <div class="chips">
     <span class="chip" id="updated"></span>
@@ -187,6 +204,20 @@ details.method li{margin-bottom:6px}
     return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: iters, hash: 'SHA-256' }, base,
       { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
   }
+  // hidden helper for the scheduled refresh job: encrypt a fresh payload with the
+  // key this page already unlocked, so no agent ever handles the password.
+  // usage (from the unlocked page): await __enc(JSON.stringify(payload)) -> envelope text
+  window.__enc = async function (payload) {
+    var k = window.__k;
+    if (!k) {
+      try { var raw = localStorage.getItem(LS_KEY); if (raw) k = await crypto.subtle.importKey('raw', b64d(raw), { name: 'AES-GCM' }, false, ['encrypt']); } catch (e) {}
+    }
+    if (!k || !window.__salt) throw new Error('locked: unlock the page first');
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, enc.encode(typeof payload === 'string' ? payload : JSON.stringify(payload)));
+    return JSON.stringify({ v: 1, kdf: 'PBKDF2-SHA256', iters: window.__iters || 310000, salt: window.__salt, iv: b64e(iv), ct: b64e(ct) });
+  };
+
   async function decryptEnvelope(env, key) {
     var plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(env.iv) }, key, b64d(env.ct));
     return JSON.parse(dec.decode(plain));
@@ -195,7 +226,7 @@ details.method li{margin-bottom:6px}
   var envelope = null, live = true;
   async function loadEnvelope() {
     try {
-      var r = await fetch('./4-data.enc.json', { cache: 'no-store' });
+      var r = await fetch('./data.enc.json', { cache: 'no-store' });
       if (!r.ok) throw new Error('http ' + r.status);
       var env = await r.json();
       try { localStorage.setItem(LS_ENC, JSON.stringify(env)); } catch (e) {}
@@ -247,12 +278,13 @@ details.method li{margin-bottom:6px}
       ? '<ul class="tasks">' + _ot.slice(0, 5).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'
       : '<ul class="tasks"><li style="opacity:.7">مفيش حاجة مفتوحة</li></ul>';
     var go = p.url ? '<a class="go" href="' + esc(p.url) + '" target="_blank" rel="noopener">افتح ' + esc(p.kind) + ' ↗</a>' : '';
-    return '<article class="proj" style="--c:' + esc(p.color) + '">' +
+    return '<article class="proj tap" data-key="' + esc(p.key) + '" style="--c:' + esc(p.color) + '">' +
       '<header><h3>' + esc(p.name) + '</h3><span class="kind">' + esc(p.kind) + '</span>' +
       '<span class="pill ' + st[0] + '">' + st[1] + '</span></header>' +
       '<div class="bar-row"><div class="bar"><span style="width:' + Math.max(2, p.progress) + '%"></span></div>' +
       '<span class="bar-pct">' + p.progress + '% خلص</span></div>' +
-      '<div class="nums">' + nums + '</div>' + tasks + go + '</article>';
+      '<div class="nums">' + nums + '</div>' + tasks +
+      '<div class="more">افتح المشروع واعرف خلص إيه وباقي إيه ›</div>' + go + '</article>';
   }
 
   function areaBlock(label, projects) {
@@ -273,23 +305,35 @@ details.method li{margin-bottom:6px}
       '<ul class="tasks">' + g.openTasks.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></article>';
   }
 
-  function render(data) {
+
+  /* ---------- project view ---------- */
+  function taskList(items, empty) {
+    if (!items || !items.length) return '<p class="empty">' + esc(empty) + '</p>';
+    return '<ul class="plist">' + items.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>';
+  }
+
+  function projectView(p, data) {
+    var t = p.tasks || {};
+    var st = statusOf(p);
+    var head = '<div class="pv-head">' +
+      '<a class="back" href="#/">‹ رجوع للوحة</a>' +
+      '<h1 class="pv-title">' + esc(p.name) + '</h1>' +
+      '<p class="pv-sub">' + esc(p.kind) + ' · <span class="pill ' + st[0] + '">' + st[1] + '</span></p>' +
+      '<div class="bar-row"><div class="bar"><span style="width:' + Math.max(2, p.progress) + '%"></span></div>' +
+      '<span class="bar-pct">' + p.progress + '% خلص</span></div>' +
+      '<div class="nums"><span class="d"><b>' + p.done + '</b> خلصت</span><span class="a"><b>' + p.active +
+      '</b> شغالة</span><span class="w"><b>' + p.waiting + '</b> مستنية</span>' +
+      (p.canceled ? '<span class="x"><b>' + p.canceled + '</b> اتلغت</span>' : '') + '</div></div>';
+    var secs = '<section class="psec"><h2><span class="dot d"></span>اللي خلص</h2>' + taskList(t.done, 'لسه مفيش حاجة خلصت هنا.') + '</section>' +
+      '<section class="psec"><h2><span class="dot a"></span>اللي شغال دلوقتي</h2>' + taskList(t.active, 'مفيش حاجة شغالة دلوقتي.') + '</section>' +
+      '<section class="psec"><h2><span class="dot w"></span>اللي مستني عليك</h2>' + taskList(t.waiting, 'مفيش حاجة مستنية منك.') + '</section>';
+    if (p.canceled) secs += '<section class="psec"><h2><span class="dot x"></span>اتلغت</h2><p class="empty">' + p.canceled + ' مهمة اتلغت ومش هتتعمل.</p></section>';
+    var go = p.url ? '<a class="go" href="' + esc(p.url) + '" target="_blank" rel="noopener">افتح ' + esc(p.kind) + ' ↗</a>' : '';
+    return head + secs + go;
+  }
+
+  function overview(data) {
     var t = data.totals, m = data.meta;
-    $('#sub').textContent = t.projects + ' مشاريع · ' + t.tasks + ' مهمة · ' + t.done + ' خلصت';
-    var up = $('#updated');
-    up.textContent = 'آخر تحديث: ' + m.generatedLabel;
-    up.className = 'chip';
-    var net = $('#net');
-    net.textContent = live ? 'متصل · أرقام حالية' : 'من الكاش · مش متصل';
-    net.className = 'chip ' + (live ? 'live' : 'cache');
-
-    var ageH = (Date.now() - new Date(m.generatedAt).getTime()) / 36e5;
-    var stale = $('#stale');
-    if (ageH > 24) {
-      stale.hidden = false;
-      stale.textContent = 'الأرقام دي قديمة: آخر تحديث كان ' + m.generatedLabel + '، وبقالها أكتر من يوم. متعتمدش عليها كحالة دلوقتي.';
-    } else { stale.hidden = true; }
-
     var html = '<div class="kpis">' +
       kpi('مفتوحة', t.active + t.waiting, t.active + ' شغالة · ' + t.waiting + ' مستنية') +
       kpi('مستنية منك', t.waiting, 'محتاجة قرار أو شغل منك', 'amber') +
@@ -308,7 +352,74 @@ details.method li{margin-bottom:6px}
       '<li>نسبة الإنجاز = خلصت ÷ (خلصت + المفتوح).</li>' +
       '<li>التحديث: كل ساعة لو حصل تغيير، وعلى الأقل مرة كل يوم. لو التحديث فشل، الأرقام القديمة هي اللي هتفضل ظاهرة ومعاها تاريخها، والتنبيه فوق بيظهر لو عدّى يوم.</li>' +
       '<li>مفيش رقم هنا متقدّر أو مزوّق: أي حاجة مش معروفة بتتساب بره.</li></ul></details>';
-    $('#content').innerHTML = html;
+    return html;
+  }
+
+  function route() {
+    var data = window.__data;
+    if (!data) return;
+    var m = /^#p\/(.+)$/.exec(location.hash || '');
+    var p = m ? data.projects.filter(function (x) { return x.key === m[1]; })[0] : null;
+    var h1 = document.getElementById('title');
+    if (p) {
+      if (h1) { h1.textContent = p.name; h1.style.display = 'none'; }
+      document.getElementById('content').innerHTML = projectView(p, data);
+      document.title = p.name + ' · لوحة شغلنا';
+      window.scrollTo(0, 0);
+    } else {
+      if (h1) { h1.textContent = 'كل شغلنا في لوحة واحدة'; h1.style.display = ''; }
+      document.getElementById('content').innerHTML = overview(data);
+      document.title = 'لوحة شغلنا · ' + data.totals.done + '/' + data.totals.tasks;
+    }
+  }
+
+  window.addEventListener('hashchange', route);
+  document.getElementById('content').addEventListener('click', function (ev) {
+    var a = ev.target.closest && ev.target.closest('a');
+    if (a) return;
+    var card = ev.target.closest && ev.target.closest('.tap');
+    if (card && card.getAttribute('data-key')) location.hash = '#p/' + card.getAttribute('data-key');
+  });
+
+  async function refreshNow(btn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'بيحدّث…'; }
+    try {
+      var r = await fetch('./4-data.enc.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('http');
+      var env = await r.json();
+      envelope = env; live = true;
+      try { localStorage.setItem(LS_ENC, JSON.stringify(env)); } catch (e) {}
+      var key = window.__lastKey || window.__k;
+      if (!key) throw new Error('locked');
+      var data = await decryptEnvelope(env, key);
+      var up = document.getElementById('updated'); if (up) up.textContent = 'آخر تحديث: ' + data.meta.generatedLabel;
+      var net = document.getElementById('net'); if (net) { net.textContent = 'متصل · أرقام حالية'; net.className = 'chip live'; }
+      var st = document.getElementById('stale'); if (st) st.hidden = true;
+      render(data);
+    } catch (e) {
+      var n2 = document.getElementById('net'); if (n2) { n2.textContent = 'مش قادر يحدّث · بيعرض آخر نسخة'; n2.className = 'chip cache'; }
+    } finally { if (btn) { btn.disabled = false; btn.textContent = 'تحديث'; } }
+  }
+
+  function render(data) {
+    var t = data.totals, m = data.meta;
+    $('#sub').textContent = t.projects + ' مشاريع · ' + t.tasks + ' مهمة · ' + t.done + ' خلصت';
+    var up = $('#updated');
+    up.textContent = 'آخر تحديث: ' + m.generatedLabel;
+    up.className = 'chip';
+    var net = $('#net');
+    net.textContent = live ? 'متصل · أرقام حالية' : 'من الكاش · مش متصل';
+    net.className = 'chip ' + (live ? 'live' : 'cache');
+
+    var ageH = (Date.now() - new Date(m.generatedAt).getTime()) / 36e5;
+    var stale = $('#stale');
+    if (ageH > 24) {
+      stale.hidden = false;
+      stale.textContent = 'الأرقام دي قديمة: آخر تحديث كان ' + m.generatedLabel + '، وبقالها أكتر من يوم. متعتمدش عليها كحالة دلوقتي.';
+    } else { stale.hidden = true; }
+
+    window.__data = data;
+    route();
     $('#foot-ts').textContent = 'بيانات ' + m.generatedLabel + ' · المصدر: ' + m.source;
     $('#gate').hidden = true;
     $('#dash').hidden = false;
@@ -325,7 +436,7 @@ details.method li{margin-bottom:6px}
   async function open(pw) {
     var env = envelope || await loadEnvelope();
     var key;
-    try { key = await deriveKey(pw, b64d(env.salt), env.iters); }
+    try { key = await deriveKey(pw, b64d(env.salt), env.iters); window.__k = key; window.__salt = env.salt; window.__iters = env.iters; }
     catch (e) { throw new Error('المتصفح مش بيدعم التشفير هنا'); }
     var data;
     try { data = await decryptEnvelope(env, key); }
@@ -360,6 +471,8 @@ details.method li{margin-bottom:6px}
     catch (e) { $('#gate-msg').textContent = e.message || 'حصلت مشكلة'; }
     finally { btn.disabled = false; }
   });
+
+  document.getElementById('refresh').addEventListener('click', function () { refreshNow(this); });
 
   $('#lock').addEventListener('click', function () {
     try { localStorage.removeItem(LS_KEY); } catch (e) {}
