@@ -242,8 +242,9 @@ details.method li{margin-bottom:6px}
       '<span class="a"><b>' + p.active + '</b> شغالة</span>' +
       '<span class="w"><b>' + p.waiting + '</b> مستنية</span>' +
       (p.canceled ? '<span class="x"><b>' + p.canceled + '</b> اتلغت</span>' : '');
-    var tasks = (p.openTasks || []).length
-      ? '<ul class="tasks">' + p.openTasks.slice(0, 5).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'
+    var _ot = p.openTasks || p.open_titles || [];
+    var tasks = _ot.length
+      ? '<ul class="tasks">' + _ot.slice(0, 5).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'
       : '<ul class="tasks"><li style="opacity:.7">مفيش حاجة مفتوحة</li></ul>';
     var go = p.url ? '<a class="go" href="' + esc(p.url) + '" target="_blank" rel="noopener">افتح ' + esc(p.kind) + ' ↗</a>' : '';
     return '<article class="proj" style="--c:' + esc(p.color) + '">' +
