@@ -208,11 +208,17 @@ details.method li{margin-bottom:6px}
   // key this page already unlocked, so no agent ever handles the password.
   // usage (from the unlocked page): await __enc(JSON.stringify(payload)) -> envelope text
   window.__enc = async function (payload) {
-    var k = window.__k;
+    var k = null;
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (raw) k = await crypto.subtle.importKey('raw', b64d(raw), { name: 'AES-GCM' }, false, ['encrypt']);
+    } catch (e) {}
     if (!k) {
-      try { var raw = localStorage.getItem(LS_KEY); if (raw) k = await crypto.subtle.importKey('raw', b64d(raw), { name: 'AES-GCM' }, false, ['encrypt']); } catch (e) {}
+      if (!window.__pw || !window.__salt) throw new Error('locked: unlock the page first');
+      var base = await crypto.subtle.importKey('raw', enc.encode(window.__pw), 'PBKDF2', false, ['deriveKey']);
+      k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64d(window.__salt), iterations: window.__iters || 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
     }
-    if (!k || !window.__salt) throw new Error('locked: unlock the page first');
+    if (!window.__salt) throw new Error('locked: unlock the page first');
     var iv = crypto.getRandomValues(new Uint8Array(12));
     var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, enc.encode(typeof payload === 'string' ? payload : JSON.stringify(payload)));
     return JSON.stringify({ v: 1, kdf: 'PBKDF2-SHA256', iters: window.__iters || 310000, salt: window.__salt, iv: b64e(iv), ct: b64e(ct) });
@@ -436,7 +442,7 @@ details.method li{margin-bottom:6px}
   async function open(pw) {
     var env = envelope || await loadEnvelope();
     var key;
-    try { key = await deriveKey(pw, b64d(env.salt), env.iters); window.__k = key; window.__salt = env.salt; window.__iters = env.iters; }
+    try { key = await deriveKey(pw, b64d(env.salt), env.iters); window.__k = key; window.__salt = env.salt; window.__iters = env.iters; window.__pw = pw; }
     catch (e) { throw new Error('المتصفح مش بيدعم التشفير هنا'); }
     var data;
     try { data = await decryptEnvelope(env, key); }
