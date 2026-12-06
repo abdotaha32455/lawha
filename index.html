@@ -232,7 +232,7 @@ details.method li{margin-bottom:6px}
   var envelope = null, live = true;
   async function loadEnvelope() {
     try {
-      var r = await fetch('./data.enc.json', { cache: 'no-store' });
+      var r = await fetch('./4-data.enc.json?t=' + Date.now(), { cache: 'no-store' });
       if (!r.ok) throw new Error('http ' + r.status);
       var env = await r.json();
       try { localStorage.setItem(LS_ENC, JSON.stringify(env)); } catch (e) {}
@@ -395,9 +395,14 @@ details.method li{margin-bottom:6px}
       var env = await r.json();
       envelope = env; live = true;
       try { localStorage.setItem(LS_ENC, JSON.stringify(env)); } catch (e) {}
-      var key = window.__lastKey || window.__k;
-      if (!key) throw new Error('locked');
+      var key = null;
+      if (window.__pw) {
+        try { key = await deriveKey(window.__pw, b64d(env.salt), env.iters); } catch (e4) { key = null; }
+      }
+      if (!key) { showGate('اكتب الباسورد عشان تحدّث الأرقام'); return; }
       var data = await decryptEnvelope(env, key);
+      window.__k = key; window.__salt = env.salt; window.__iters = env.iters;
+      try { localStorage.setItem(LS_KEY, b64e(await crypto.subtle.exportKey('raw', key))); } catch (e3) {}
       var up = document.getElementById('updated'); if (up) up.textContent = 'آخر تحديث: ' + data.meta.generatedLabel;
       var net = document.getElementById('net'); if (net) { net.textContent = 'متصل · أرقام حالية'; net.className = 'chip live'; }
       var st = document.getElementById('stale'); if (st) st.hidden = true;
